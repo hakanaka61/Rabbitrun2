@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Havuç Peşinde</title>
+<meta name="claude:search" content="Telefonda oynanan 3B tavşan oyunu. Parmağını sürükleyerek çimenlerde koşar, zıplar, havuç yiyerek seviye atlar ve büyürsün.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--sky:#9fd8ef;--ink:#23452a;--paper:#fffdf4;--carrot:#f2761b}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--sky:#27496b;--ink:#eef7e4;--paper:#1f3326}}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--sky);color:var(--ink);font-family:'Baloo 2',system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+canvas{position:fixed;inset:0;display:block}
+#hud{position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top,0px) + 10px);background:var(--paper);border-radius:18px;padding:6px 14px 10px;pointer-events:none}
+#row{display:flex;justify-content:space-between;font-weight:800;font-size:18px}
+#bar{height:10px;border-radius:5px;background:#8884;overflow:hidden}
+#fill{height:100%;width:0;background:var(--carrot);transition:width .2s}
+#jump{position:fixed;right:20px;bottom:calc(env(safe-area-inset-bottom,0px) + 24px);width:88px;height:88px;border-radius:50%;border:4px solid var(--paper);background:var(--carrot);color:#fff;font:800 18px 'Baloo 2',system-ui,sans-serif;touch-action:none}
+#stick,#knob{position:fixed;border-radius:50%;pointer-events:none;display:none;transform:translate(-50%,-50%)}
+#stick{width:120px;height:120px;background:#fff4;border:3px solid #fff9}
+#knob{width:52px;height:52px;background:#fffd}
+#toast{position:fixed;top:24%;width:100%;text-align:center;font-weight:800;font-size:38px;color:#fff;text-shadow:0 3px 0 #23452a;pointer-events:none;opacity:0;transition:opacity .3s}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center;padding:0 24px calc(env(safe-area-inset-bottom,0px) + 40px);background:linear-gradient(transparent 35%,var(--paper) 75%)}
+h1{font-size:46px;line-height:1;margin:0 0 8px}
+p{margin:0 0 18px;font-size:18px;max-width:300px}
+#go{border:0;border-radius:40px;padding:14px 56px;background:var(--carrot);color:#fff;font:800 24px 'Baloo 2',system-ui,sans-serif}
+</style>
+</head>
+<body>
+<div id="hud"><div id="row"><span id="lvl">Seviye 1</span><span id="cnt">0 havuç</span></div><div id="bar"><div id="fill"></div></div></div>
+<button id="jump">Zıpla</button>
+<div id="stick"></div><div id="knob"></div>
+<div id="toast"></div>
+<div id="start">
+  <h1>Havuç Peşinde</h1>
+  <p>Parmağını sürükleyerek koş. Havuç ye, büyü! Altın havuç 3 sayılır.</p>
+  <p id="best"></p>
+  <button id="go">Oyna</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const R=40, T=THREE;
+const scene=new T.Scene();
+const dark=matchMedia('(prefers-color-scheme:dark)').matches;
+const sky=dark?0x27496b:0x9fd8ef;
+scene.background=new T.Color(sky);
+scene.fog=new T.Fog(sky,25,70);
+const cam=new T.PerspectiveCamera(60,1,.1,200);
+const ren=new T.WebGLRenderer({antialias:true});
+ren.setPixelRatio(Math.min(devicePixelRatio,2));
+document.body.prepend(ren.domElement);
+function size(){ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()}
+addEventListener('resize',size);size();
+scene.add(new T.HemisphereLight(0xffffff,0x4a7a3a,.85));
+const sun=new T.DirectionalLight(0xfff1cc,.6);sun.position.set(5,10,4);scene.add(sun);
+
+const mat=c=>new T.MeshLambertMaterial({color:c});
+function mesh(g,m,parent,x=0,y=0,z=0,sx=1,sy=1,sz=1){
+  const o=new T.Mesh(g,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);parent.add(o);return o}
+const ball=new T.SphereGeometry(1,16,12);
+
+// zemin ve çimen
+const ground=mesh(new T.CircleGeometry(R+30,48),mat(0x5f9e3f),scene);ground.rotation.x=-Math.PI/2;
+const verts=[],cols=[];
+for(let i=0;i<6;i++){
+  const a=i*1.05,x=Math.cos(a)*.22,z=Math.sin(a)*.22,h=.4+(i%3)*.14;
+  verts.push(x-.05,0,z, x+.05,0,z, x*1.5,h,z*1.5);
+  cols.push(.2,.42,.12, .2,.42,.12, .65,.86,.3);
+}
+const tg=new T.BufferGeometry();
+tg.setAttribute('position',new T.Float32BufferAttribute(verts,3));
+tg.setAttribute('color',new T.Float32BufferAttribute(cols,3));
+const time={value:0};
+const gm=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide});
+gm.onBeforeCompile=s=>{s.uniforms.t=time;s.vertexShader='uniform float t;\n'+s.vertexShader.replace('#include <begin_vertex>',
+ '#include <begin_vertex>\ntransformed.x+=sin(t*2.+instanceMatrix[3].x+instanceMatrix[3].z*.7)*position.y*.22;')};
+const N=4500,grass=new T.InstancedMesh(tg,gm,N),d=new T.Object3D();
+for(let i=0;i<N;i++){
+  const a=Math.random()*6.283,r=Math.sqrt(Math.random())*(R+8);
+  d.position.set(Math.cos(a)*r,0,Math.sin(a)*r);d.rotation.y=Math.random()*6.3;d.scale.setScalar(.7+Math.random()*.7);
+  d.updateMatrix();grass.setMatrixAt(i,d.matrix);
+}
+scene.add(grass);
+const wood=mat(0xb98752),post=new T.BoxGeometry(.4,1.6,.4);
+for(let i=0;i<90;i++){const a=i/90*6.283;mesh(post,wood,scene,Math.cos(a)*(R+1),.8,Math.sin(a)*(R+1))}
+
+// tavşan (önü -z)
+const bunny=new T.Group(),body=new T.Group();bunny.add(body);scene.add(bunny);
+const fur=mat(0xf6f1e8),pink=mat(0xf3a3ad),eye=mat(0x1d1a22);
+mesh(ball,fur,body,0,.55,.1,.48,.45,.62);
+mesh(ball,fur,body,0,1.05,-.42,.34,.33,.33);
+mesh(ball,fur,body,0,.7,.72,.2,.2,.2);
+mesh(ball,pink,body,0,1.02,-.76,.07,.06,.05);
+const ears=[],legs=[];
+for(const s of[-1,1]){
+  mesh(ball,eye,body,s*.17,1.14,-.69,.055,.07,.05);
+  const e=new T.Group();e.position.set(s*.16,1.3,-.35);body.add(e);
+  mesh(ball,fur,e,0,.36,0,.11,.42,.07);mesh(ball,pink,e,0,.36,-.05,.06,.32,.03);
+  e.rotation.z=-s*.18;ears.push(e);
+  for(const z of[-.3,.42])legs.push(mesh(ball,fur,body,s*.28,.17,z,.14,.17,z>0?.3:.18));
+}
+
+// havuçlar
+const cg=new T.ConeGeometry(.24,.9,10),leaf=new T.ConeGeometry(.09,.45,6);
+const orange=mat(0xf2761b),gold=new T.MeshLambertMaterial({color:0xffd21f,emissive:0x665000}),green=mat(0x2f8f3a);
+const carrots=[];
+function place(c){
+  let x,z;
+  do{const a=Math.random()*6.283,r=Math.sqrt(Math.random())*(R-2);x=Math.cos(a)*r;z=Math.sin(a)*r}
+  while(Math.hypot(x-bunny.position.x,z-bunny.position.z)<6);
+  c.position.set(x,.9,z);
+  c.userData.gold=Math.random()<.08;
+  c.children[0].material=c.userData.gold?gold:orange;
+}
+for(let i=0;i<45;i++){
+  const c=new T.Group(),root=mesh(cg,orange,c);root.rotation.x=Math.PI;
+  for(const s of[-1,0,1])mesh(leaf,green,c,s*.1,.6,0).rotation.z=-s*.5;
+  scene.add(c);place(c);carrots.push(c);
+}
+// ilk havuçlar hemen görünsün
+[[0,-4],[1.5,-7],[-2,-9]].forEach((p,i)=>carrots[i].position.set(p[0],.9,p[1]));
+
+let level=1,xp=0,total=0,scale=1,vy=0,y=0,playing=false,hop=0,ac,best=1;
+try{best=+localStorage.getItem('best')||1}catch(e){}
+if(best>1)$('best').textContent='En iyi seviyen: '+best;
+const need=()=>3+level*2;
+function beep(f,len=.12){
+  if(!ac)return;const o=ac.createOscillator(),g=ac.createGain(),n=ac.currentTime;
+  o.type='triangle';o.frequency.setValueAtTime(f,n);o.frequency.exponentialRampToValueAtTime(f*1.6,n+len);
+  g.gain.setValueAtTime(.15,n);g.gain.exponentialRampToValueAtTime(.001,n+len);
+  o.connect(g).connect(ac.destination);o.start(n);o.stop(n+len);
+}
+let tt;
+function toast(s){$('toast').textContent=s;$('toast').style.opacity=1;clearTimeout(tt);tt=setTimeout(()=>$('toast').style.opacity=0,1500)}
+function eat(c){
+  const v=c.userData.gold?3:1;total+=v;xp+=v;beep(v>1?900:520);
+  while(xp>=need()){
+    xp-=need();level++;toast('Seviye '+level+'! Büyüdün');beep(330,.45);
+    if(level>best){best=level;try{localStorage.setItem('best',best)}catch(e){}}
+  }
+  $('lvl').textContent='Seviye '+level;$('cnt').textContent=total+' havuç';
+  $('fill').style.width=xp/need()*100+'%';
+  place(c);
+}
+
+// kontroller
+let pid=null,ox=0,oy=0,jx=0,jy=0;
+const stick=$('stick'),knob=$('knob');
+function show(el,x,y){el.style.display='block';el.style.left=x+'px';el.style.top=y+'px'}
+ren.domElement.addEventListener('pointerdown',e=>{if(pid!==null)return;pid=e.pointerId;ox=e.clientX;oy=e.clientY;show(stick,ox,oy);show(knob,ox,oy)});
+addEventListener('pointermove',e=>{
+  if(e.pointerId!==pid)return;let dx=e.clientX-ox,dy=e.clientY-oy;const l=Math.hypot(dx,dy),k=l>50?50/l:1;
+  dx*=k;dy*=k;jx=dx/50;jy=dy/50;show(knob,ox+dx,oy+dy);
+});
+function up(e){if(e.pointerId!==pid)return;pid=null;jx=jy=0;stick.style.display=knob.style.display='none'}
+addEventListener('pointerup',up);addEventListener('pointercancel',up);
+function jump(){if(playing&&y===0){vy=7;beep(240)}}
+$('jump').addEventListener('pointerdown',e=>{e.preventDefault();jump()});
+const keys={};
+addEventListener('keydown',e=>{keys[e.code]=1;if(e.code==='Space')jump()});
+addEventListener('keyup',e=>keys[e.code]=0);
+document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
+$('go').onclick=()=>{
+  $('start').style.display='none';playing=true;
+  try{ac=new(window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
+};
+
+const clock=new T.Clock(),look=new T.Vector3();
+cam.position.set(0,4,7);
+function loop(){
+  requestAnimationFrame(loop);
+  const dt=Math.min(clock.getDelta(),.05);time.value+=dt;
+  let mx=jx+(keys.ArrowRight||0)-(keys.ArrowLeft||0),mz=jy+(keys.ArrowDown||0)-(keys.ArrowUp||0);
+  let m=Math.min(Math.hypot(mx,mz),1);if(!playing)m=0;
+  const p=bunny.position;
+  if(m>.08){
+    const a=Math.atan2(mx,mz),sp=(6+Math.min(level,15)*.3)*m*dt;
+    p.x+=Math.sin(a)*sp;p.z+=Math.cos(a)*sp;
+    let diff=a+Math.PI-bunny.rotation.y;diff=Math.atan2(Math.sin(diff),Math.cos(diff));
+    bunny.rotation.y+=diff*Math.min(1,dt*12);
+    hop+=dt*13;
+  }else hop=0;
+  const r=Math.hypot(p.x,p.z);if(r>R){p.x*=R/r;p.z*=R/r}
+  vy-=18*dt;y=Math.max(0,y+vy*dt);if(y===0)vy=0;
+  const goal=1+Math.min(level-1,20)*.16;scale+=(goal-scale)*Math.min(1,dt*4);
+  bunny.scale.setScalar(scale);
+  const bounce=Math.abs(Math.sin(hop));
+  p.y=y+bounce*.35*scale;
+  body.rotation.x=m>.08?Math.cos(hop*2)*.14:0;
+  ears.forEach(e=>e.rotation.x=.25*m+bounce*.35);
+  legs.forEach((l,i)=>l.position.y=.17+(y>0?.1:0)+(i%2?bounce*.1:0));
+  for(const c of carrots){
+    c.rotation.y+=dt*2;c.scale.setScalar(c.userData.gold?1.3:1);
+    if(playing&&Math.hypot(c.position.x-p.x,c.position.z-p.z)<.55*scale+.35)eat(c);
+  }
+  const k=Math.min(1,dt*5);
+  cam.position.x+=(p.x-cam.position.x)*k;
+  cam.position.y+=(2.8+scale*2.2-cam.position.y)*k;
+  cam.position.z+=(p.z+4+scale*2.8-cam.position.z)*k;
+  look.set(cam.position.x,scale*.7,cam.position.z-4-scale*2.8);cam.lookAt(look);
+  ren.render(scene,cam);
+}
+loop();
+</script>
+</body>
+</html>
